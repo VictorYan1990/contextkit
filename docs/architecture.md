@@ -73,13 +73,43 @@ Ignored: `.contextkit/`. After a fresh clone the links dangle until
 platforms that cannot create symlinks. `update` refuses to overwrite a copy
 whose hash no longer matches, so local edits are never silently lost.
 
+## Windows-hosted checkouts
+
+A symlink that works in WSL is not necessarily one Windows can follow. On a
+Windows drive, WSL writes a WSL-only LX symlink for any target containing `..`,
+and every contextkit link has one, so Developer Mode alone does not help (see
+`knowledge/ai-tooling/wsl-drvfs-symlink-conditions.md`). The CLI therefore
+classifies where the checkout lives (`cli/lib/platform.js`, from
+`/proc/self/mountinfo`):
+
+| Environment | Links created by | Verified from Windows |
+| --- | --- | --- |
+| Linux, macOS | Node `fs.symlink` | n/a |
+| WSL, repo on the Linux filesystem | Node `fs.symlink` | n/a |
+| WSL, repo on a Windows drive | Node, then converted through `powershell.exe` interop | yes, through interop |
+| Native Windows | WSL-only links converted first, then Node `fs.symlink` | yes |
+
+The conversion (`cli/lib/winlinks.js`) compiles a small C# helper in one
+`powershell.exe` call per batch. It reads each link's reparse tag and target
+with `FSCTL_GET_REPARSE_POINT` and creates replacements with
+`CreateSymbolicLinkW(..., SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)` at a
+temporary name before swapping them in, so a failed create never costs the old
+link. Targets stay byte-for-byte the same relative path, so git sees no change.
+`sync` (every `init`/`install`/`update`/…) runs this for the links it owns;
+`doctor` reports *verified*, the specific incompatibility, or *not verified*
+when interop is unavailable; `doctor --fix [--dry-run]` repairs. Set
+`CONTEXTKIT_INTEROP=0` to opt out, `CONTEXTKIT_POWERSHELL` to choose the
+executable. Copy mode is never chosen automatically.
+
 ## What the CLI will never do
 
 Touch files it does not own. Its write set in a consumer is exactly:
 `contextkit.json`; the block between `<!-- contextkit:begin -->` and
 `<!-- contextkit:end -->` in `AGENTS.md`; `CLAUDE.md` if absent; a `.gitignore`
 line if absent; the links (or copies) it created under `.agents/`, `.claude/`,
-`.cursor/`; and `.contextkit/` itself.
+`.cursor/`; `.contextkit/` itself; and, on a Windows-hosted checkout,
+`core.symlinks=true` in the repository's own `.git/config` (never global
+config).
 
 One deliberate exception: two hand-written `AGENTS.md` sections that the
 managed block supersedes, `## Agent config layout` and

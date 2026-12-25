@@ -14,7 +14,7 @@ const TOOL_LINKS = [
 ];
 
 const EPERM_HELP = [
-  'Cannot create a symlink (EPERM). On Windows this means Developer Mode is off.',
+  'Cannot create a symlink (EPERM). On Windows this usually means Developer Mode is off.',
   'Enable it once (elevated PowerShell), then re-run:',
   "  Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock' -Name AllowDevelopmentWithoutDevLicense -Value 1",
   '  git config core.symlinks true',

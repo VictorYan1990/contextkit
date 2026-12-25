@@ -66,13 +66,21 @@ Use symlinks, never junctions; see the `ai-layout` skill.
 
 - Node ≥ 18, CommonJS, **zero runtime dependencies**. Git is driven through
   `child_process.execFileSync('git', […])`, never a shell string.
-- Every command is idempotent and safe to re-run; `doctor` never writes.
+- Every command is idempotent and safe to re-run; `doctor` never writes
+  unless given `--fix`, and `--fix` only replaces links contextkit owns.
 - Symlinks are always **relative**. On `EPERM` (Windows without Developer Mode)
   print the fix and suggest `--mode copy`; never fall back silently.
+- A Windows-hosted checkout (native Windows, or WSL on a DrvFs mount) needs
+  native NTFS symlinks; WSL creates WSL-only ones for any `..` target. Detect
+  it from `/proc/self/mountinfo`, never from a path prefix. Create and inspect
+  links through `powershell.exe -EncodedCommand` (`cli/lib/winlinks.js`), and
+  report Windows compatibility as verified, broken, or *not verified*; a
+  successful WSL read is never proof.
 - Tests use `node --test` with temp directories and local bare repos; no network.
 - The CLI never edits a consumer's files outside: `contextkit.json`, the managed
   block in `AGENTS.md`, `CLAUDE.md` (create only), `.gitignore` (append only),
-  and the links it owns under `.agents/`, `.claude/`, `.cursor/`. The one
+  the links it owns under `.agents/`, `.claude/`, `.cursor/`, and, on a
+  Windows-hosted checkout only, repository-local `core.symlinks=true`. The one
   exception is the two legacy scaffold sections in `AGENTS.md` that the block
   supersedes (`## Agent config layout`, `## Session start: Layer 1 skill
   check`); those are removed on merge. See `docs/architecture.md`.

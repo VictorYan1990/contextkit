@@ -32,12 +32,19 @@ Manually triggered audit with limited repairs. Honour extra instructions after
   `git ls-files -s .claude .cursor` (mode `120000`),
   `git check-ignore -v .claude/skills` (nothing), and read-through of
   `.claude/skills` and `.claude/agents` against `.agents/`.
-- On a Windows-hosted checkout (`/mnt/c` or native):
-  `powershell.exe -NoProfile -Command "Get-ChildItem '<abs>\.claude\skills'"`.
+- On a Windows-hosted checkout (native Windows, or WSL with the repo on a
+  Windows drive), a link WSL can read proves nothing for Windows-native tools.
+  `doctor` checks from the Windows side; quote whether it says *verified*,
+  names an incompatibility (LX link, junction, text-file link), or says *not
+  verified*. Without contextkit: `cmd.exe /c dir .claude` (`<SYMLINKD>` good,
+  `<JUNCTION> ... [...]` is a WSL-only link) and
+  `powershell.exe -NoProfile -Command "Get-ChildItem '.claude\skills'"`.
 
 ## 3. Repairs
 
-Without asking: recreate a missing or broken **relative** symlink with `ln -s`;
+Without asking: recreate a missing or broken **relative** symlink with `ln -s`
+(on a Windows-hosted checkout use `contextkit doctor --fix`, or `mklink /D`
+from Windows: `ln -s` from WSL makes a WSL-only link there);
 create a missing `CLAUDE.md` containing only `@AGENTS.md`; create missing
 `.agents/skills` or `.agents/personas` directories.
 
@@ -45,8 +52,10 @@ Say, do not do: if `.contextkit/` is missing or per-item links dangle, report
 "run `npx github:VictorYan1990/contextkit install`".
 
 Ask first: replacing a path that exists with the wrong type (plain file,
-junction, absolute target). Never touch `.contextkit/`, `git config`, `.env`,
-or any content outside the layout.
+junction, absolute target, WSL-only LX link), unless the user asked for
+`contextkit doctor --fix`, which only ever replaces links and sets
+repository-local `core.symlinks`. Never touch `.contextkit/`, global
+`git config`, `.env`, or any content outside the layout.
 
 ## 4. Report
 

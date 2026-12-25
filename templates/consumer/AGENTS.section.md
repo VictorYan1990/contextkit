@@ -32,8 +32,11 @@ seem missing, run `npx contextkit doctor`; after a fresh clone run
 The links are **required**: Claude Code's skill scanner is hardcoded to
 `.claude/skills` and has no setting for extra roots, so this file's guidance
 cannot redirect it. Cursor also scans `.agents/skills/` directly. Use symlinks,
-never junctions; native Windows is not a supported target for this — work from
-WSL, or install with `--mode copy` instead. See the `ai-layout` skill.
+never junctions. On a checkout that lives on a Windows drive, the links must be
+native NTFS symlinks: a link that works in WSL can still be WSL-only and
+invisible to Windows-native tools. `npx contextkit doctor` checks this from the
+Windows side and `npx contextkit doctor --fix` repairs it; run `install` after
+any clone or checkout done from WSL. See the `ai-layout` skill.
 
 **Manual audit:** type `/verify-ai-layout` to check Layer 1 discovery, the
 links, and the contextkit install, then refresh stale project docs. That
@@ -48,6 +51,8 @@ available-skills list you were given at startup, and report one line:
 - All present → `Layer 1 skill discovery: OK (N project skills).`
 - Any missing → name them and flag the likely broken `.claude/skills` or
   `.cursor/skills` link, or a missing `.contextkit/` (run `npx contextkit install`).
+  If you run natively on Windows and the repo is also used from WSL, name the
+  likely cause as a WSL-only link (run `npx contextkit doctor`).
 
 Count a skill with `disable-model-invocation: true` as present when it is
 missing from that list — the list holds the skills the agent may volunteer, and

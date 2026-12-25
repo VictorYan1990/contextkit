@@ -6,7 +6,29 @@ tag in `contextkit.json`'s `ref` (see [`docs/modules.md`](docs/modules.md#versio
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+### Added
+
+- `contextkit doctor --fix [--dry-run]`: recreates only contextkit-owned links
+  that are missing, point at a wrong or absolute target, are junctions, or are
+  WSL-only LX symlinks; sets repository-local `core.symlinks=true` on
+  Windows-hosted checkouts; reports any git working-tree change; idempotent.
+- Environment detection (`cli/lib/platform.js`): native POSIX, WSL on the Linux
+  filesystem, WSL on a Windows drive, native Windows — from the mount table,
+  not path prefixes.
+
 ### Fixed
+
+- On a repo on a Windows drive, links made from WSL (by `init`, `install`, or
+  `git clone`) were WSL-only LX symlinks that Windows-native tools could not
+  open, even with Developer Mode on, while `doctor` still passed. `sync` now
+  creates native NTFS symlinks through `powershell.exe` interop with unchanged
+  relative targets, and `doctor` verifies each link from the Windows side,
+  saying "not verified" when it cannot. Native Windows `install`/`doctor` no
+  longer crash with `EACCES` on such links.
+- `doctor` reports a skill whose `SKILL.md` is missing, and a link checked out
+  as a text file by `core.symlinks=false`, with the command that fixes each.
 
 - A first-time collision between a project-owned file and a kit item name
   (`init`/`add`) used to be a dead end: the manifest was never written, so

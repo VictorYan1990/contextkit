@@ -3,7 +3,7 @@
 // Flags that never take a value.
 const BOOLEAN = new Set([
   'all', 'available', 'strict', 'help', 'version', 'offline', 'force', 'json',
-  'no-doctor', 'no-commit', 'quiet', 'debug',
+  'no-doctor', 'no-commit', 'quiet', 'debug', 'fix', 'dry-run',
 ]);
 // Flags that may repeat.
 const MULTI = new Set(['with']);

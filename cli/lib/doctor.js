@@ -7,13 +7,23 @@ const paths = require('./paths');
 const manifestLib = require('./manifest');
 const links = require('./links');
 const agentsmd = require('./agentsmd');
+const repair = require('./repair');
+const winlinks = require('./winlinks');
 const { toPosix } = paths;
+
+const lstatSafe = (abs) => {
+  try {
+    return fs.lstatSync(abs, { throwIfNoEntry: false });
+  } catch (err) {
+    return { error: err.code };
+  }
+};
 
 /**
  * Run all consumer checks. Returns { ok, checks: [{ level: 'ok'|'warn'|'fail', msg }] }.
- * Never writes.
+ * Never writes. `opts` passes through to repair.survey (env/backend injection for tests).
  */
-function run(root) {
+function run(root, opts = {}) {
   const checks = [];
   const ok = (msg) => checks.push({ level: 'ok', msg });
   const warn = (msg) => checks.push({ level: 'warn', msg });
@@ -58,11 +68,22 @@ function run(root) {
   if (!/^\/?\.contextkit\/?\s*$/m.test(giText)) warn(`.gitignore does not list ${paths.KIT_DIR}/`);
   else ok(`.gitignore lists ${paths.KIT_DIR}/`);
 
+  // Both-sides view of every kit link (Windows-side only when the checkout is Windows-hosted).
+  let survey = null;
+  try {
+    survey = repair.survey(root, present, manifest, opts);
+  } catch { /* item collision: reported below */ }
+  const row = new Map((survey ? survey.rows : []).map((r) => [r.path, r]));
+  // Problems only the Windows side or the survey can explain; the per-link checks below defer to it.
+  const deferred = (rel) => ['lx', 'junction', 'other-reparse', 'unreadable', 'text-link'].includes(row.get(rel)?.problem);
+
   // Tool links
   for (const [link, target] of links.TOOL_LINKS) {
     const abs = path.join(root, link);
-    const st = fs.lstatSync(abs, { throwIfNoEntry: false });
+    if (deferred(link)) continue;
+    const st = lstatSafe(abs);
     if (!st) { fail(`${link} missing`); continue; }
+    if (st.error) { fail(`${link} cannot be read (${st.error})`); continue; }
     if (!st.isSymbolicLink()) { fail(`${link} is not a symlink (plain ${st.isDirectory() ? 'directory' : 'file'}). If checked out with core.symlinks=false, fix git config and re-checkout.`); continue; }
     const want = toPosix(path.relative(path.dirname(abs), path.join(root, target)));
     const got = toPosix(fs.readlinkSync(abs));
@@ -107,8 +128,10 @@ function run(root) {
   let wired = 0;
   for (const [key, item] of desired) {
     const dest = path.join(base, key);
-    const st = fs.lstatSync(dest, { throwIfNoEntry: false });
+    if (deferred(`${paths.AGENTS_DIR}/${key}`)) continue;
+    const st = lstatSafe(dest);
     if (!st) { fail(`${key} (from ${item.module}) is not wired into .agents/`); continue; }
+    if (st.error) { fail(`${key} cannot be read (${st.error})`); continue; }
     if (manifest.mode === 'copy') {
       if (!Object.hasOwn(manifest.copies || {}, key)) { fail(`${key} exists but is not recorded as a contextkit copy`); continue; }
       if (links.hashPath(dest) !== manifest.copies[key]) warn(`${key} copy differs from the recorded hash (locally modified?)`);
@@ -120,6 +143,7 @@ function run(root) {
     const got = toPosix(fs.readlinkSync(dest));
     if (got !== want) { fail(`${key} -> ${got}, expected ${want}`); continue; }
     if (!fs.existsSync(dest)) { fail(`${key} -> ${got} dangles (missing clone?)`); continue; }
+    if (item.kind === 'skill' && !fs.existsSync(path.join(dest, 'SKILL.md'))) { fail(`${key}/SKILL.md is missing or unreadable`); continue; }
     if (inGit) {
       const rel = `.agents/${key}`;
       const mode = git.trackedMode(root, rel);
@@ -144,6 +168,7 @@ function run(root) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir)) {
       const key = `${sub}/${name}`;
+      if (lstatSafe(path.join(dir, name))?.error) continue; // reported by the Windows section
       if (links.isKitLink(path.join(dir, name)) && !desired.has(key)) fail(`${key} is a stale contextkit link (no module provides it). Run \`contextkit install\`.`);
     }
   }
@@ -165,11 +190,46 @@ function run(root) {
   if (fs.existsSync(path.join(root, 'CLAUDE.md'))) ok('CLAUDE.md present');
   else warn('CLAUDE.md missing (Claude Code will not load AGENTS.md)');
 
-  // Platform hint
-  if (process.platform === 'win32' || /^\/mnt\/[a-z]\//.test(toPosix(root))) {
-    warn('Windows-hosted checkout: confirm links are readable from Windows — powershell.exe -NoProfile -Command "Get-ChildItem \'.claude\\skills\'"');
-  }
+  if (survey) reportSurvey(survey, { ok, warn, fail });
   return finish(checks);
+}
+
+const FIX = 'run `contextkit doctor --fix`';
+const ADVICE = {
+  'text-link': 'run `git config core.symlinks true`, then `git checkout -- <path>`',
+  'other-reparse': 'remove it by hand and run `contextkit install`',
+  unreadable: 'check it from WSL, or run `contextkit doctor --fix` from WSL',
+  'win-unreadable': 'run `contextkit install` (missing clone?) and check the target exists',
+  'skill-unreadable': 'run `contextkit install`; if it persists, check the file permissions from Windows',
+};
+
+/** Windows interoperability verdict, kept distinct: verified, problems found, or not verifiable. */
+function reportSurvey(s, { ok, warn, fail }) {
+  const where = { 'wsl-windows-fs': 'WSL, checkout on a Windows volume', windows: 'native Windows', 'wsl-linux-fs': 'WSL, checkout on the Linux filesystem', posix: null }[s.env.kind];
+  if (where) ok(`environment: ${where}`);
+  for (const r of s.rows) {
+    if (['lx', 'junction', 'other-reparse', 'unreadable', 'text-link', 'win-unreadable', 'skill-unreadable'].includes(r.problem)) {
+      fail(`${r.path}: ${r.detail}; ${r.action ? FIX : ADVICE[r.problem]}`);
+    }
+  }
+  for (const r of s.extras) fail(`${r.path}: ${r.detail}; ${FIX}`);
+  for (const r of s.foreign) {
+    warn(`${r.path} is your own link, and WSL-only: Windows-native tools cannot open it. contextkit leaves it alone; `
+      + `recreate it from Windows: mklink ${r.path.includes('/skills/') ? '/D ' : ''}"${winlinks.toWindows(r.path)}" "${winlinks.toWindows(r.target)}"`);
+  }
+  for (const rel of s.leftovers) warn(`${rel} is left over from an interrupted repair; ${FIX}`);
+  if (s.gitSymlinks !== undefined) {
+    if (s.gitSymlinks === 'true') ok('git: core.symlinks=true (repository-local)');
+    else if (s.gitSymlinks === 'false') fail(`git: core.symlinks=false in .git/config; Git for Windows will check links out as plain text files. ${FIX}`);
+    else warn(`git: core.symlinks is not set for this repository; Git for Windows defaults to false and would check links out as plain text files. ${FIX}`);
+  }
+  if (!s.env.windowsHosted) return;
+  const n = s.rows.length + s.extras.length;
+  if (s.windows === 'verified') ok(`Windows interop verified: ${n} link(s) are native NTFS symlinks that Windows opens`);
+  else if (s.windows === 'unverified') {
+    warn(`Windows interop NOT verified (${s.reason}). A link that works in WSL may still be a WSL-only LX symlink. `
+      + 'Check from Windows: powershell.exe -NoProfile -Command "Get-ChildItem \'.claude\\skills\'"');
+  }
 }
 
 function finish(checks) {

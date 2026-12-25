@@ -8,6 +8,8 @@ const paths = require('./paths');
 const mod = require('./module');
 const links = require('./links');
 const agentsmd = require('./agentsmd');
+const platform = require('./platform');
+const repair = require('./repair');
 
 /**
  * Make sure `dir` is a clone of `source` at `ref`, and at `commit` if given.
@@ -63,6 +65,13 @@ function sync(root, manifest, opts = {}) {
     else manifest.modules[m.name].commit = head;
   }
 
+  // On a Windows-hosted checkout the links must be native NTFS symlinks. Native
+  // Windows Node cannot even lstat a WSL-only LX symlink (EACCES), so convert
+  // those before wiring; under WSL, Node writes LX symlinks itself (any `..` in
+  // the target makes DrvFs fall back), so convert after wiring.
+  const env = opts.env || platform.detect(root);
+  const nativePass = () => (env.windowsHosted ? repair.repair(root, mods, manifest, { env, backend: opts.backend, scope: 'windows' }) : null);
+  const before = env.kind === 'windows' ? nativePass() : null;
   const tool = links.wireToolLinks(root);
   manifest.copies = manifest.copies || {};
   const items = links.wireItems(root, mods, {
@@ -70,6 +79,8 @@ function sync(root, manifest, opts = {}) {
     excludes: manifest.excludes || [], overrides: manifest.overrides || {},
   });
   if (manifest.mode === 'link') manifest.copies = {};
+  const after = env.kind === 'windows' ? null : nativePass();
+  const native = env.windowsHosted ? mergeNative(before, after) : null;
 
   const info = mods.map((m) => {
     const inv = mod.inventory(m.dir);
@@ -85,7 +96,17 @@ function sync(root, manifest, opts = {}) {
   const claude = agentsmd.ensureClaudeMd(root);
   const ignore = agentsmd.ensureGitignore(root, `${paths.KIT_DIR}/`);
 
-  return { tool, items, block, claude, ignore, modules: info };
+  return { tool, items, block, claude, ignore, modules: info, native };
+}
+
+function mergeNative(...runs) {
+  const out = { actions: [], failures: [], reason: null };
+  for (const r of runs.filter(Boolean)) {
+    out.actions.push(...r.actions);
+    out.failures.push(...r.failures);
+    if (r.survey.windows === 'unverified') out.reason = r.survey.reason;
+  }
+  return out;
 }
 
 function report(result) {
@@ -104,6 +125,17 @@ function report(result) {
   }
   if (result.claude === 'created') log.ok('CLAUDE.md created');
   if (result.ignore === 'added') log.ok(`.gitignore: added ${paths.KIT_DIR}/`);
+  const { native } = result;
+  if (native) {
+    const converted = native.actions.filter((a) => a.problem).length;
+    if (converted) log.ok(`Windows: ${converted} link(s) made native NTFS symlinks (WSL-only LX links replaced, targets unchanged)`);
+    if (native.actions.some((a) => a.path === '.git/config')) log.ok('git: set core.symlinks=true for this repository');
+    for (const f of native.failures) log.fail(`Windows: ${f.path}: ${f.error}`);
+    if (native.reason) {
+      log.warn(`Windows-hosted checkout, but the Windows side is not reachable (${native.reason}): links work in WSL `
+        + 'but may be WSL-only. Run `contextkit doctor --fix` from Windows or with interop enabled.');
+    }
+  }
 }
 
 /** Every provided item across installed modules (collisions throw). */

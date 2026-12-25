@@ -95,7 +95,7 @@ optional and independently versioned.
 | `exclude <item>` | Drop one kit item from this repo |
 | `restore <item> [--force]` | Undo an eject or exclude |
 | `list [--available]` | Installed modules, or the registry |
-| `doctor` | Check links, manifest, and collisions; exit 1 on failure |
+| `doctor [--fix [--dry-run]]` | Check links, manifest, collisions, and Windows interop; exit 1 on failure. `--fix` recreates only broken contextkit-owned links |
 | `new-module <name>` | Scaffold a new sub-module repository |
 | `validate [path]` | Validate a module's manifest and frontmatter |
 
@@ -131,12 +131,25 @@ changes the managed clone and the next `update` discards it. Eject first.
 
 Node ≥ 18 and git on the consuming machine.
 
-**Windows is not supported natively.** Symlink mode is only developed and
-tested on macOS/Linux, WSL included. On native Windows, either do your agent
-work from inside WSL, or pass `--mode copy` to install real file copies
-instead of symlinks — that also happens to make per-repo customization easier,
-at the cost of running `update` by hand when you want upstream changes merged
-in.
+**Windows.** Link mode works on native Windows and on WSL, with the repo on
+the Linux filesystem or on a Windows drive. It needs Developer Mode once per
+machine. A link that works in WSL can still be invisible to Windows-native
+tools (Cursor, Codex Desktop, native Claude Code): on a Windows drive, WSL
+creates WSL-only symlinks for any target with `..`, even with Developer Mode
+on. For a Windows-hosted repo, contextkit therefore creates the links through
+`powershell.exe`, sets `core.symlinks=true` for that repository, and `doctor`
+checks every link from the Windows side.
+
+| Symptom | Fix |
+| --- | --- |
+| `doctor`: "WSL-only LX symlink" (often after a `git clone`/`checkout` from WSL) | `contextkit doctor --fix`, or `contextkit install` |
+| `doctor`: "Windows interop NOT verified" | Enable WSL interop, or run `contextkit doctor` from Windows |
+| `doctor`: "plain text file holding the link target" | `git config core.symlinks true`, then `git checkout -- <path>` |
+| Cannot create symlinks at all (`EPERM`) | Turn on Developer Mode; or install with `--mode copy` (real copies, `update` by hand) |
+
+Background: [`windows-symlinks-and-junctions`](knowledge/ai-tooling/windows-symlinks-and-junctions.md),
+[`wsl-drvfs-symlink-conditions`](knowledge/ai-tooling/wsl-drvfs-symlink-conditions.md),
+and the manual test matrix in [`docs/windows-testing.md`](docs/windows-testing.md).
 
 ## Credits
 

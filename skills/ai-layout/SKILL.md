@@ -15,9 +15,9 @@ description: >-
 Edit AI guidance in one place; every tool finds it. This skill states how tools
 load content, the structure that satisfies all of them, how to set it up, and
 how to prove it worked. Evidence lives in the kit's knowledge entries
-`skill-discovery-locations` and `windows-symlinks-and-junctions`
-(`knowledge/ai-tooling/`, under `.contextkit/` in a consumer); cite them, do
-not restate them.
+`skill-discovery-locations`, `windows-symlinks-and-junctions`, and
+`wsl-drvfs-symlink-conditions` (`knowledge/ai-tooling/`, under `.contextkit/`
+in a consumer); cite them, do not restate them.
 
 ## 1. How tools load content
 
@@ -57,7 +57,8 @@ Facts that decide the design:
 | `.contextkit/` | managed | gitignored clone of the kit; never edited by hand |
 | `contextkit.json` | manifest | committed pin of source, ref, commit, modules |
 
-Rules: symlinks, never junctions; targets always relative; the links are
+Rules: symlinks, never junctions; targets always relative; on a
+Windows-hosted checkout, native NTFS symlinks, not WSL-only LX links; the links are
 committed (mode `120000`) and never gitignored; `.contextkit/` is always
 gitignored; rules and knowledge are read by path from the managed block in
 `AGENTS.md`, not linked.
@@ -107,12 +108,18 @@ that list and ask before changing any existing content.
    (`.claude/settings.local.json`, `*.local.json`, `.cursor/mcp.json`, `.ai/`).
    Do not ignore the link paths.
 
-**Windows.** Developer Mode must be on and `core.symlinks=true` set before
-checkout, or `ln -s` from WSL on `/mnt/c` silently produces a link Windows
-tools cannot read, and checkout writes links as text files. The registry
-command, the measurements, and the symptoms are in
-`windows-symlinks-and-junctions`. If symlinks are impossible, use
-`contextkit init --mode copy`; never a junction.
+**Windows-hosted checkouts** (native Windows, or WSL with the repo on a
+Windows drive). A link that works in WSL is not necessarily one Windows can
+read. WSL `ln -s` and WSL `git checkout` on a Windows drive write WSL-only LX
+symlinks whenever the target contains `..`, which every link above does, even
+with Developer Mode on. Create the links from Windows instead (`mklink /D
+.claude\skills ..\.agents\skills`; not PowerShell 5.1 `New-Item`, which
+resolves relative targets against the current directory), with Developer Mode
+on and `git config core.symlinks true` set in the repo. contextkit does all of
+this through interop; after any WSL-side clone or checkout, run
+`contextkit install` or `contextkit doctor --fix`. Measurements and symptoms:
+`wsl-drvfs-symlink-conditions` and `windows-symlinks-and-junctions`. If
+symlinks are impossible, use `contextkit init --mode copy`; never a junction.
 
 ## 4. Verify and troubleshoot
 
@@ -122,7 +129,13 @@ Mechanical checks, cheapest first:
 - `ls -la .claude .cursor`: each entry is a symlink (`l`) with a relative target.
 - `git ls-files -s .claude .cursor`: mode `120000` on every link.
 - `git check-ignore -v .claude/skills`: must print nothing.
-- On a Windows-hosted checkout: `powershell.exe -NoProfile -Command "Get-ChildItem '<abs>\.claude\skills'"`.
+- On a Windows-hosted checkout, check from **Windows**, not from WSL:
+  `doctor` reads each link's reparse tag through `powershell.exe` and reports
+  *verified*, a specific incompatibility, or *not verified* (interop off). By
+  hand: `cmd.exe /c dir .claude` shows `<SYMLINKD>` for a good link and
+  `<JUNCTION> ... [...]` for a WSL-only one;
+  `powershell.exe -NoProfile -Command "Get-ChildItem '.claude\skills'"` must
+  list the skills.
 
 **The only real proof is a fresh session**: start a new session and confirm
 the skills appear in its available-skills list. Claude Code watches
@@ -136,7 +149,9 @@ When the self-check fails, diagnose in this order:
 2. Link is a plain file holding a path → `core.symlinks` was false at checkout;
    set it and re-checkout.
 3. Per-item links dangle → `.contextkit/` is missing; run `contextkit install`.
-4. Windows cannot traverse it → Developer Mode is off; fix that, then recreate.
+4. Works in WSL but a Windows-native tool sees nothing → WSL-only LX link
+   (or Developer Mode off). Run `contextkit doctor --fix`; without contextkit,
+   recreate the link from Windows with `mklink /D` and a relative `..\` target.
 5. Path is gitignored → un-ignore the link path.
 
 A full audit with repairs is `/verify-ai-layout`; the user types it, do not

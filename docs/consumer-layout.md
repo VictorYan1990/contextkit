@@ -9,7 +9,7 @@ and how to live with it.
 | --- | --- | --- |
 | 1. `npx github:VictorYan1990/contextkit init` | developer, once | `.contextkit/` cloned (gitignored); `.agents/skills|personas` gain one symlink per kit item; four tool links created if missing; managed block written into `AGENTS.md`; `CLAUDE.md` created if missing; `contextkit.json` written; `doctor` runs. Commit the result. |
 | 2. Start (or restart) the agent session | developer | Skills are scanned at startup, so the session must begin after step 1. The first reply reports the Layer 1 self-check from `AGENTS.md`. |
-| 3. `/verify-ai-layout` or `contextkit doctor` | optional | Audit discovery, links, manifest, clone guards; repair broken relative links. |
+| 3. `/verify-ai-layout` or `contextkit doctor` | optional | Audit discovery, links, manifest, clone guards, and (Windows-hosted) whether Windows can follow each link; `doctor --fix` repairs links. |
 | 4. Develop | developer, daily | Ignore `.contextkit/`. Add project-specific content as new files in `.agents/`; the kit's symlinks sit beside them. Do not edit through a symlink. |
 | 5. `contextkit update` | developer, when wanted | Move the pin to the kit's latest commit, re-wire, re-render the block; commit `contextkit.json`. Fresh clones and CI run `install` instead. |
 | 6. Contribute upstream | optional | Clone the kit repository, add the item, `validate`, open a PR. `.contextkit/` itself cannot push. |
@@ -63,6 +63,7 @@ move without a deliberate decision.
 | Pick up upstream changes | `npx github:VictorYan1990/contextkit update` |
 | Add a domain module | `npx github:VictorYan1990/contextkit add python-dev` |
 | Something looks missing | `npx github:VictorYan1990/contextkit doctor` |
+| Links broken, or Windows tools see nothing | `npx github:VictorYan1990/contextkit doctor --fix` (add `--dry-run` to preview) |
 | See what is installed | `npx github:VictorYan1990/contextkit list` |
 
 Commit `contextkit.json` and the links after `init`, `add`, `remove`, `update`.
